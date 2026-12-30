@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Handset silhouette -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,30 C33,30 30,33 30,37 C30,61 47,78 71,78 C75,78 78,75 78,71 L78,63 C78,60 76,58 73,57 L64,55 C61,54 59,55 57,57 L53,61 C47,58 43,54 40,48 L44,44 C46,42 47,40 46,37 L44,28 C43,25 41,24 38,24 Z" />
+    <!-- Cyan signal arc -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#40C4FF"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:pathData="M58,31 A19,19 0 0,1 77,50 M62,39 A10,10 0 0,1 70,47" />
+</vector>

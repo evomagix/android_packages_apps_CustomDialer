@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: 2026 CustomOS
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="app_name">Phone</string>
+    <string name="tab_keypad">Keypad</string>
+    <string name="tab_recents">Recents</string>
+    <string name="tab_favorites">Favorites</string>
+    <string name="search_phone">Search contacts &amp; numbers…</string>
+    <string name="filter_all">All</string>
+    <string name="filter_missed">Missed</string>
+    <string name="set_default_banner">Set CustomOS Phone as your default phone app to handle incoming calls.</string>
+    <string name="set_default_btn">Set default</string>
+    <string name="permission_needed">Phone &amp; contacts permissions required</string>
+    <string name="grant_permission">Grant permissions</string>
+    <string name="no_recents">No recent calls</string>
+    <string name="no_favorites">No favorite contacts yet</string>
+    <string name="unknown_caller">Unknown</string>
+    <string name="call_incoming">Incoming call…</string>
+    <string name="call_dialing">Dialing…</string>
+    <string name="call_connecting">Connecting…</string>
+    <string name="call_holding">On hold</string>
+    <string name="call_ended">Call ended</string>
+    <string name="action_answer">Answer</string>
+    <string name="action_decline">Decline</string>
+    <string name="action_hangup">Hang up</string>
+    <string name="action_mute">Mute</string>
+    <string name="action_keypad">Keypad</string>
+    <string name="action_speaker">Speaker</string>
+    <string name="action_bluetooth">Audio</string>
+    <string name="action_hold">Hold</string>
+    <string name="action_swap">Swap</string>
+    <string name="action_merge">Merge</string>
+    <string name="action_add_call">Add call</string>
+    <string name="quick_reply_1">I\'ll call you right back.</string>
+    <string name="quick_reply_2">Can\'t talk right now. Text me?</string>
+    <string name="block_number">Block</string>
+    <string name="unblock_number">Unblock</string>
+    <string name="add_contact">Add contact</string>
+    <string name="send_sms">Message</string>
+    <string name="delete_entry">Delete</string>
+    <string name="notif_channel_incoming">Incoming calls</string>
+    <string name="notif_channel_ongoing">Ongoing calls</string>
+    <string name="return_to_call">Tap to return to active call</string>
+    <string name="audio_route_title">Audio output</string>
+    <string name="audio_earpiece">Earpiece</string>
+    <string name="audio_speaker">Speaker</string>
+    <string name="audio_bluetooth">Bluetooth</string>
+    <string name="audio_wired">Headset</string>
+</resources>

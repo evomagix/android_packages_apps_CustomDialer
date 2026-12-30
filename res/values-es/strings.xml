@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: 2026 CustomOS
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="app_name">Teléfono</string>
+    <string name="tab_keypad">Teclado</string>
+    <string name="tab_recents">Recientes</string>
+    <string name="tab_favorites">Favoritos</string>
+    <string name="search_phone">Buscar contactos y números…</string>
+    <string name="filter_all">Todas</string>
+    <string name="filter_missed">Perdidas</string>
+    <string name="set_default_banner">Establece Teléfono CustomOS como app predeterminada para gestionar llamadas entrantes.</string>
+    <string name="set_default_btn">Establecer</string>
+    <string name="permission_needed">Se necesitan permisos de teléfono y contactos</string>
+    <string name="grant_permission">Conceder permisos</string>
+    <string name="no_recents">Sin llamadas recientes</string>
+    <string name="no_favorites">Sin contactos favoritos</string>
+    <string name="unknown_caller">Desconocido</string>
+    <string name="call_incoming">Llamada entrante…</string>
+    <string name="call_dialing">Llamando…</string>
+    <string name="call_connecting">Conectando…</string>
+    <string name="call_holding">En espera</string>
+    <string name="call_ended">Llamada finalizada</string>
+    <string name="action_answer">Contestar</string>
+    <string name="action_decline">Rechazar</string>
+    <string name="action_hangup">Colgar</string>
+    <string name="action_mute">Silenciar</string>
+    <string name="action_keypad">Teclado</string>
+    <string name="action_speaker">Altavoz</string>
+    <string name="action_bluetooth">Audio</string>
+    <string name="action_hold">Espera</string>
+    <string name="action_swap">Cambiar</string>
+    <string name="action_merge">Unir</string>
+    <string name="action_add_call">Añadir</string>
+    <string name="quick_reply_1">Te devuelvo la llamada enseguida.</string>
+    <string name="quick_reply_2">Ahora no puedo hablar. ¿Me escribes?</string>
+    <string name="block_number">Bloquear</string>
+    <string name="unblock_number">Desbloquear</string>
+    <string name="add_contact">Añadir contacto</string>
+    <string name="send_sms">Mensaje</string>
+    <string name="delete_entry">Eliminar</string>
+    <string name="notif_channel_incoming">Llamadas entrantes</string>
+    <string name="notif_channel_ongoing">Llamadas en curso</string>
+    <string name="return_to_call">Pulsa para volver a la llamada activa</string>
+    <string name="audio_route_title">Salida de audio</string>
+    <string name="audio_earpiece">Auricular</string>
+    <string name="audio_speaker">Altavoz</string>
+    <string name="audio_bluetooth">Bluetooth</string>
+    <string name="audio_wired">Auriculares</string>
+</resources>
