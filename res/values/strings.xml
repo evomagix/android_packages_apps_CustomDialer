@@ -43,6 +43,12 @@
     <string name="delete_entry">Delete</string>
     <string name="notif_channel_incoming">Incoming calls</string>
     <string name="notif_channel_ongoing">Ongoing calls</string>
+    <string name="notif_channel_missed">Missed calls</string>
+    <string name="missed_call_title">Missed call</string>
+    <string name="action_call_back">Call back</string>
+    <string name="search_recents">Search recent calls…</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_voicemail">Voicemail</string>
     <string name="return_to_call">Tap to return to active call</string>
     <string name="audio_route_title">Audio output</string>
     <string name="audio_earpiece">Earpiece</string>

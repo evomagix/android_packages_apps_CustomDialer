@@ -8,14 +8,21 @@ package com.customos.dialer
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.provider.BlockedNumberContract
 import android.provider.CallLog
 import android.provider.ContactsContract
+import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
+import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Collections
 
 data class RecentCallItem(
     val id: Long,
@@ -130,6 +137,10 @@ object DialerRepository {
         }
     }
 
+    fun deleteRecents(context: Context, callIds: List<Long>) {
+        callIds.forEach { deleteRecent(context, it) }
+    }
+
     fun loadContacts(context: Context): List<DialerContact> {
         val list = mutableListOf<DialerContact>()
         val seen = HashSet<String>()
@@ -218,6 +229,34 @@ object DialerRepository {
         }
     }
 
+    fun callVoicemail(context: Context, simHandle: PhoneAccountHandle? = null) {
+        val tm = context.getSystemService(TelecomManager::class.java)
+        val handle = simHandle
+            ?: runCatching { tm?.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_VOICEMAIL) }.getOrNull()
+            ?: runCatching { tm?.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL) }.getOrNull()
+        val vmNumber = runCatching {
+            if (handle != null) tm?.getVoiceMailNumber(handle) else null
+        }.getOrNull()
+        if (!vmNumber.isNullOrBlank()) {
+            placeCall(context, vmNumber, simHandle)
+            return
+        }
+        val vmUri = Uri.fromParts(PhoneAccount.SCHEME_VOICEMAIL, "", null)
+        val extras = Bundle().apply {
+            if (simHandle != null) {
+                putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, simHandle)
+            }
+        }
+        runCatching {
+            tm?.placeCall(vmUri, extras)
+        }.onFailure {
+            val fallback = Intent(Intent.ACTION_CALL, vmUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(fallback) }
+        }
+    }
+
     fun isBlocked(context: Context, number: String): Boolean {
         if (number.isBlank()) return false
         return runCatching { BlockedNumberContract.isBlocked(context, number) }.getOrDefault(false)
@@ -237,5 +276,31 @@ object DialerRepository {
                 true
             }
         }.getOrDefault(false)
+    }
+}
+
+object ContactPhotoCache {
+    private val cache = object : LruCache<String, Bitmap>(4 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
+    private val failedUris = Collections.synchronizedSet(HashSet<String>())
+
+    fun get(uri: String): Bitmap? = cache.get(uri)
+
+    suspend fun load(context: Context, uri: String): Bitmap? {
+        cache.get(uri)?.let { return it }
+        if (failedUris.contains(uri)) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openInputStream(Uri.parse(uri))?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }
+            }.getOrNull()?.also { bmp ->
+                cache.put(uri, bmp)
+            } ?: run {
+                failedUris.add(uri)
+                null
+            }
+        }
     }
 }

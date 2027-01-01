@@ -15,16 +15,20 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.PowerManager
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.CallEndpoint
+import android.telecom.DisconnectCause
 import android.telecom.InCallService
 import android.telecom.VideoProfile
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
 
 data class CallSnapshot(
@@ -165,6 +169,7 @@ object CallController {
 
     fun reject(callId: String? = null, smsMessage: String? = null) {
         val c = findCall(callId) ?: return
+        serviceRef?.markCallRejected(c)
         if (c.details?.state == Call.STATE_RINGING) {
             c.reject(!smsMessage.isNullOrBlank(), smsMessage)
         } else {
@@ -251,7 +256,9 @@ class CustomInCallService : InCallService() {
         private const val TAG = "CustomInCallService"
         private const val CH_INCOMING = "custom_dialer_incoming"
         private const val CH_ONGOING = "custom_dialer_ongoing"
+        private const val CH_MISSED = "custom_dialer_missed"
         private const val NOTIF_ID = 5201
+        private const val NOTIF_MISSED_BASE = 5300
     }
 
     private var proximityLock: PowerManager.WakeLock? = null
@@ -261,14 +268,29 @@ class CustomInCallService : InCallService() {
     private var legacyRoute: Int = CallAudioState.ROUTE_EARPIECE
     private var legacyMask: Int = CallAudioState.ROUTE_EARPIECE or CallAudioState.ROUTE_SPEAKER
 
+    private val ringingCalls = Collections.synchronizedSet(HashSet<Int>())
+    private val answeredCalls = Collections.synchronizedSet(HashSet<Int>())
+    private val rejectedCalls = Collections.synchronizedSet(HashSet<Int>())
+    private val missedNotifiedCalls = Collections.synchronizedSet(HashSet<Int>())
+
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
+            val key = System.identityHashCode(call)
+            when (state) {
+                Call.STATE_RINGING -> ringingCalls.add(key)
+                Call.STATE_ACTIVE -> answeredCalls.add(key)
+                Call.STATE_DISCONNECTED -> maybePostMissedCallNotification(call)
+            }
             CallController.onCallStateChanged()
         }
 
         override fun onDetailsChanged(call: Call, details: Call.Details) {
             CallController.onCallStateChanged()
         }
+    }
+
+    internal fun markCallRejected(call: Call) {
+        rejectedCalls.add(System.identityHashCode(call))
     }
 
     override fun onCreate() {
@@ -306,6 +328,11 @@ class CustomInCallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
+        val key = System.identityHashCode(call)
+        when (call.details?.state) {
+            Call.STATE_RINGING -> ringingCalls.add(key)
+            Call.STATE_ACTIVE -> answeredCalls.add(key)
+        }
         call.registerCallback(callCallback)
         CallController.addCall(call)
         launchInCallUi()
@@ -318,6 +345,12 @@ class CustomInCallService : InCallService() {
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
+        maybePostMissedCallNotification(call)
+        val key = System.identityHashCode(call)
+        ringingCalls.remove(key)
+        answeredCalls.remove(key)
+        rejectedCalls.remove(key)
+        missedNotifiedCalls.remove(key)
         call.unregisterCallback(callCallback)
         CallController.removeCall(call)
     }
@@ -467,6 +500,94 @@ class CustomInCallService : InCallService() {
         }
     }
 
+    private fun maybePostMissedCallNotification(call: Call) {
+        val key = System.identityHashCode(call)
+        if (!ringingCalls.contains(key)) return
+        if (answeredCalls.contains(key)) return
+        if (rejectedCalls.contains(key)) return
+        val causeCode = call.details?.disconnectCause?.code
+        if (causeCode == DisconnectCause.REJECTED ||
+            causeCode == DisconnectCause.LOCAL ||
+            causeCode == DisconnectCause.ANSWERED_ELSEWHERE
+        ) {
+            return
+        }
+        if (!missedNotifiedCalls.add(key)) return
+
+        val details = call.details
+        val number = details?.handle?.schemeSpecificPart.orEmpty()
+        val cachedName = if (number.isNotBlank()) {
+            DialerRepository.lookupCallerInfo(this, number).first
+        } else {
+            null
+        }
+        val displayName = when {
+            !cachedName.isNullOrBlank() -> cachedName
+            !details?.callerDisplayName.isNullOrBlank() -> details.callerDisplayName!!
+            number.isNotBlank() -> number
+            else -> getString(R.string.unknown_caller)
+        }
+
+        val notifId = NOTIF_MISSED_BASE + (key and 0x7FFF)
+        val openRecentsPi = PendingIntent.getActivity(
+            this,
+            notifId,
+            Intent(this, CustomDialerActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        val builder = Notification.Builder(this, CH_MISSED)
+            .setSmallIcon(android.R.drawable.stat_notify_missed_call)
+            .setCategory(Notification.CATEGORY_MISSED_CALL)
+            .setContentTitle(getString(R.string.missed_call_title))
+            .setContentText(displayName)
+            .setShowWhen(true)
+            .setWhen(System.currentTimeMillis())
+            .setAutoCancel(true)
+            .setContentIntent(openRecentsPi)
+
+        if (number.isNotBlank()) {
+            val callbackPi = PendingIntent.getBroadcast(
+                this,
+                notifId * 2 + 1,
+                Intent(this, CallActionReceiver::class.java).apply {
+                    action = CallActionReceiver.ACTION_CALLBACK
+                    putExtra(CallActionReceiver.EXTRA_NUMBER, number)
+                    putExtra(CallActionReceiver.EXTRA_NOTIF_ID, notifId)
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.sym_action_call),
+                    getString(R.string.action_call_back),
+                    callbackPi,
+                ).build(),
+            )
+
+            val smsPi = PendingIntent.getActivity(
+                this,
+                notifId * 2 + 2,
+                Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.sym_action_chat),
+                    getString(R.string.send_sms),
+                    smsPi,
+                ).build(),
+            )
+        }
+
+        val nm = getSystemService(NotificationManager::class.java)
+        runCatching { nm?.notify(notifId, builder.build()) }
+    }
+
     private fun ensureChannels() {
         val nm = getSystemService(NotificationManager::class.java)
         val inc = NotificationChannel(
@@ -485,8 +606,16 @@ class CustomInCallService : InCallService() {
             setSound(null, null)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
+        val missed = NotificationChannel(
+            CH_MISSED,
+            getString(R.string.notif_channel_missed),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
         nm.createNotificationChannel(inc)
         nm.createNotificationChannel(ong)
+        nm.createNotificationChannel(missed)
     }
 }
 
@@ -495,7 +624,10 @@ class CallActionReceiver : BroadcastReceiver() {
         const val ACTION_ANSWER = "com.customos.dialer.ACTION_ANSWER"
         const val ACTION_DECLINE = "com.customos.dialer.ACTION_DECLINE"
         const val ACTION_HANGUP = "com.customos.dialer.ACTION_HANGUP"
+        const val ACTION_CALLBACK = "com.customos.dialer.ACTION_CALLBACK"
         const val EXTRA_CALL_ID = "call_id"
+        const val EXTRA_NUMBER = "number"
+        const val EXTRA_NOTIF_ID = "notif_id"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -504,6 +636,18 @@ class CallActionReceiver : BroadcastReceiver() {
             ACTION_ANSWER -> CallController.answer(callId)
             ACTION_DECLINE -> CallController.reject(callId)
             ACTION_HANGUP -> CallController.disconnect(callId)
+            ACTION_CALLBACK -> {
+                val notifId = intent.getIntExtra(EXTRA_NOTIF_ID, -1)
+                if (notifId >= 0) {
+                    runCatching {
+                        context.getSystemService(NotificationManager::class.java)?.cancel(notifId)
+                    }
+                }
+                val number = intent.getStringExtra(EXTRA_NUMBER)
+                if (!number.isNullOrBlank()) {
+                    DialerRepository.placeCall(context, number)
+                }
+            }
         }
     }
 }

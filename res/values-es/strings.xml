@@ -43,6 +43,12 @@
     <string name="delete_entry">Eliminar</string>
     <string name="notif_channel_incoming">Llamadas entrantes</string>
     <string name="notif_channel_ongoing">Llamadas en curso</string>
+    <string name="notif_channel_missed">Llamadas perdidas</string>
+    <string name="missed_call_title">Llamada perdida</string>
+    <string name="action_call_back">Devolver llamada</string>
+    <string name="search_recents">Buscar llamadas recientes…</string>
+    <string name="action_paste">Pegar</string>
+    <string name="action_voicemail">Buzón de voz</string>
     <string name="return_to_call">Pulsa para volver a la llamada activa</string>
     <string name="audio_route_title">Salida de audio</string>
     <string name="audio_earpiece">Auricular</string>

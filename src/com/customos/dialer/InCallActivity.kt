@@ -15,6 +15,8 @@ import android.provider.Settings
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.CallEndpoint
+import android.telecom.TelecomManager
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -125,6 +127,18 @@ class InCallActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_SHOW_DIALPAD, false)) {
             showDialpadState.value = true
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val primary = CallController.uiState.value.primaryCall
+            if (primary?.state == Call.STATE_RINGING) {
+                val tm = getSystemService(TelecomManager::class.java)
+                runCatching { tm?.silenceRinger() }
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 }
 

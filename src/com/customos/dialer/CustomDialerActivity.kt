@@ -7,12 +7,16 @@ package com.customos.dialer
 
 import android.Manifest
 import android.app.role.RoleManager
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.CallLog
 import android.provider.ContactsContract
 import androidx.activity.ComponentActivity
@@ -21,6 +25,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +52,8 @@ import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.History
@@ -56,6 +63,7 @@ import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Voicemail
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -90,6 +98,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -179,6 +189,13 @@ private fun CustomDialerApp(externalNumber: String) {
     var simAccounts by remember { mutableStateOf<List<SimAccountInfo>>(emptyList()) }
     var selectedSimIndex by remember { mutableIntStateOf(0) }
 
+    fun reloadRecents() {
+        if (!hasPerms) return
+        scope.launch {
+            recents = withContext(Dispatchers.IO) { DialerRepository.loadRecents(context) }
+        }
+    }
+
     fun reloadAll() {
         if (!hasPerms) return
         scope.launch {
@@ -189,6 +206,28 @@ private fun CustomDialerApp(externalNumber: String) {
     }
 
     LaunchedEffect(hasPerms) { reloadAll() }
+
+    DisposableEffect(context, hasPerms) {
+        if (!hasPerms) {
+            onDispose { }
+        } else {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    reloadRecents()
+                }
+            }
+            runCatching {
+                context.contentResolver.registerContentObserver(
+                    CallLog.Calls.CONTENT_URI,
+                    true,
+                    observer,
+                )
+            }
+            onDispose {
+                runCatching { context.contentResolver.unregisterContentObserver(observer) }
+            }
+        }
+    }
 
     val activeSimHandle = simAccounts.getOrNull(selectedSimIndex)?.handle
 
@@ -344,11 +383,12 @@ private fun CustomDialerApp(externalNumber: String) {
                         onInputChange = { dialInput = it },
                         contacts = contacts,
                         onCall = { num -> DialerRepository.placeCall(context, num, activeSimHandle) },
+                        onCallVoicemail = { DialerRepository.callVoicemail(context, activeSimHandle) },
                     )
                     1 -> RecentsScreen(
                         recents = recents,
                         onCall = { num -> DialerRepository.placeCall(context, num, activeSimHandle) },
-                        onRefresh = { reloadAll() },
+                        onRefresh = { reloadRecents() },
                     )
                     else -> FavoritesAndContactsScreen(
                         contacts = contacts,
@@ -367,10 +407,21 @@ private fun KeypadT9Screen(
     onInputChange: (String) -> Unit,
     contacts: List<DialerContact>,
     onCall: (String) -> Unit,
+    onCallVoicemail: () -> Unit,
 ) {
     val context = LocalContext.current
     val toneGen = remember { runCatching { ToneGenerator(AudioManager.STREAM_DTMF, 65) }.getOrNull() }
     DisposableEffect(Unit) { onDispose { runCatching { toneGen?.release() } } }
+
+    fun pasteFromClipboard() {
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+        val clipText = cm.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        val sanitized = clipText.filter { it.isDigit() || it in "+*#,-; " }.trim()
+        if (sanitized.isNotEmpty()) {
+            onInputChange(input + sanitized)
+        }
+    }
 
     val digitsOnly = remember(input) { input.filter { it.isDigit() } }
     val t9Matches = remember(digitsOnly, contacts) {
@@ -449,14 +500,32 @@ private fun KeypadT9Screen(
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = input,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = { pasteFromClipboard() },
+                    )
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = input,
+                    fontSize = 32.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = { pasteFromClipboard() }) {
+                Icon(
+                    Icons.Rounded.ContentPaste,
+                    contentDescription = stringResource(R.string.action_paste),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (input.isNotEmpty()) {
                 Box(
                     modifier = Modifier
@@ -500,7 +569,10 @@ private fun KeypadT9Screen(
                                         playKeypadTone(toneGen, digit[0])
                                     },
                                     onLongClick = {
-                                        if (digit == "0") onInputChange(input + "+")
+                                        when (digit) {
+                                            "0" -> onInputChange(input + "+")
+                                            "1" -> onCallVoicemail()
+                                        }
                                     },
                                 ),
                         ) {
@@ -509,7 +581,14 @@ private fun KeypadT9Screen(
                                 verticalArrangement = Arrangement.Center,
                             ) {
                                 Text(digit, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                                if (sub.isNotEmpty()) {
+                                if (digit == "1") {
+                                    Icon(
+                                        Icons.Rounded.Voicemail,
+                                        contentDescription = stringResource(R.string.action_voicemail),
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else if (sub.isNotEmpty()) {
                                     Text(
                                         sub,
                                         style = MaterialTheme.typography.labelSmall,
@@ -547,6 +626,61 @@ private fun KeypadT9Screen(
     }
 }
 
+private data class GroupedRecentCall(
+    val latest: RecentCallItem,
+    val ids: List<Long>,
+    val count: Int,
+)
+
+private fun normalizePhoneNumber(number: String): String =
+    number.filter { it.isDigit() || it == '+' }
+
+private fun groupConsecutiveRecents(items: List<RecentCallItem>): List<GroupedRecentCall> {
+    val result = mutableListOf<GroupedRecentCall>()
+    for (item in items) {
+        val curNorm = normalizePhoneNumber(item.number)
+        val last = result.lastOrNull()
+        val prevNorm = last?.let { normalizePhoneNumber(it.latest.number) }.orEmpty()
+        if (last != null && curNorm.isNotEmpty() && curNorm == prevNorm && last.latest.type == item.type) {
+            result[result.lastIndex] = last.copy(
+                ids = last.ids + item.id,
+                count = last.count + 1,
+            )
+        } else {
+            result.add(GroupedRecentCall(latest = item, ids = listOf(item.id), count = 1))
+        }
+    }
+    return result
+}
+
+@Composable
+private fun ContactAvatar(
+    photoUri: String?,
+    modifier: Modifier = Modifier,
+    fallback: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    var bitmap by remember(photoUri) {
+        mutableStateOf(photoUri?.let { ContactPhotoCache.get(it) })
+    }
+    LaunchedEffect(photoUri) {
+        if (photoUri != null && bitmap == null) {
+            bitmap = ContactPhotoCache.load(context, photoUri)
+        }
+    }
+    val bmp = bitmap
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(CircleShape),
+        )
+    } else {
+        fallback()
+    }
+}
+
 @Composable
 private fun RecentsScreen(
     recents: List<RecentCallItem>,
@@ -556,11 +690,24 @@ private fun RecentsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var filterMissed by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     var expandedId by remember { mutableStateOf<Long?>(null) }
 
-    val filtered = remember(recents, filterMissed) {
-        if (!filterMissed) recents
+    val grouped = remember(recents, filterMissed, query) {
+        val byType = if (!filterMissed) recents
         else recents.filter { it.type == CallLog.Calls.MISSED_TYPE || it.type == CallLog.Calls.REJECTED_TYPE }
+        val groups = groupConsecutiveRecents(byType)
+        if (query.isBlank()) {
+            groups
+        } else {
+            val qDigits = query.filter { it.isDigit() }
+            groups.filter { g ->
+                val item = g.latest
+                item.displayName.contains(query, ignoreCase = true) ||
+                    item.number.contains(query, ignoreCase = true) ||
+                    (qDigits.isNotEmpty() && normalizePhoneNumber(item.number).contains(qDigits))
+            }
+        }
     }
 
     Column(
@@ -568,6 +715,27 @@ private fun RecentsScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp),
     ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text(stringResource(R.string.search_recents)) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = null)
+                    }
+                }
+            } else {
+                null
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+        )
+
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(bottom = 8.dp),
@@ -584,7 +752,7 @@ private fun RecentsScreen(
             )
         }
 
-        if (filtered.isEmpty()) {
+        if (grouped.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.no_recents), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -593,7 +761,8 @@ private fun RecentsScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(filtered, key = { it.id }) { item ->
+                items(grouped, key = { it.latest.id }) { group ->
+                    val item = group.latest
                     val expanded = expandedId == item.id
                     val isMissed = item.type == CallLog.Calls.MISSED_TYPE || item.type == CallLog.Calls.REJECTED_TYPE
                     Card(
@@ -611,27 +780,36 @@ private fun RecentsScreen(
                                     CallLog.Calls.MISSED_TYPE, CallLog.Calls.REJECTED_TYPE -> Icons.AutoMirrored.Rounded.CallMissed
                                     else -> Icons.AutoMirrored.Rounded.CallReceived
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isMissed) MaterialTheme.colorScheme.errorContainer
-                                            else MaterialTheme.colorScheme.primaryContainer,
-                                        ),
-                                    contentAlignment = Alignment.Center,
+                                ContactAvatar(
+                                    photoUri = item.photoUri,
+                                    modifier = Modifier.size(42.dp),
                                 ) {
-                                    Icon(
-                                        icon,
-                                        contentDescription = null,
-                                        tint = if (isMissed) MaterialTheme.colorScheme.onErrorContainer
-                                        else MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isMissed) MaterialTheme.colorScheme.errorContainer
+                                                else MaterialTheme.colorScheme.primaryContainer,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            icon,
+                                            contentDescription = null,
+                                            tint = if (isMissed) MaterialTheme.colorScheme.onErrorContainer
+                                            else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
+                                    val baseTitle = item.displayName.ifBlank {
+                                        item.number.ifBlank { stringResource(R.string.unknown_caller) }
+                                    }
+                                    val title = if (group.count > 1) "$baseTitle (${group.count})" else baseTitle
                                     Text(
-                                        text = item.displayName.ifBlank { item.number.ifBlank { stringResource(R.string.unknown_caller) } },
+                                        text = title,
                                         fontWeight = FontWeight.SemiBold,
                                         color = if (isMissed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
@@ -639,13 +817,25 @@ private fun RecentsScreen(
                                     )
                                     val dateStr = SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault()).format(Date(item.dateMillis))
                                     val durStr = if (item.durationSec > 0) " · ${item.durationSec}s" else ""
-                                    Text(
-                                        text = "${item.number} · $dateStr$durStr",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (!item.photoUri.isNullOrBlank()) {
+                                            Icon(
+                                                icon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp),
+                                                tint = if (isMissed) MaterialTheme.colorScheme.error
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                        }
+                                        Text(
+                                            text = "${item.number} · $dateStr$durStr",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                                 FilledTonalIconButton(
                                     onClick = { if (item.number.isNotBlank()) onCall(item.number) },
@@ -703,7 +893,7 @@ private fun RecentsScreen(
                                         onClick = {
                                             scope.launch {
                                                 withContext(Dispatchers.IO) {
-                                                    DialerRepository.deleteRecent(context, item.id)
+                                                    DialerRepository.deleteRecents(context, group.ids)
                                                 }
                                                 onRefresh()
                                             }
@@ -778,17 +968,22 @@ private fun FavoritesAndContactsScreen(
                                         modifier = Modifier.padding(14.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primary,
+                                        ContactAvatar(
+                                            photoUri = fav.photoUri,
                                             modifier = Modifier.size(44.dp),
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    fav.name.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                                                    color = MaterialTheme.colorScheme.onPrimary,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(44.dp),
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        fav.name.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                                                        color = MaterialTheme.colorScheme.onPrimary,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                }
                                             }
                                         }
                                         Spacer(Modifier.height(8.dp))
@@ -817,6 +1012,25 @@ private fun FavoritesAndContactsScreen(
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            ContactAvatar(
+                                photoUri = c.photoUri,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            c.name.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(c.name.ifBlank { c.number }, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 Text(c.number, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
