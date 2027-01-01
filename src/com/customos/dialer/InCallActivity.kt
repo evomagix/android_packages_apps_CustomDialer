@@ -91,6 +91,12 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 
 class InCallActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_SHOW_DIALPAD = "com.customos.dialer.EXTRA_SHOW_DIALPAD"
+    }
+
+    private val showDialpadState = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -98,10 +104,26 @@ class InCallActivity : ComponentActivity() {
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        if (intent?.getBooleanExtra(EXTRA_SHOW_DIALPAD, false) == true) {
+            showDialpadState.value = true
+        }
+
         setContent {
             DialerTheme {
-                InCallScreen(onFinish = { finish() })
+                InCallScreen(
+                    showDtmf = showDialpadState.value,
+                    onShowDtmfChange = { showDialpadState.value = it },
+                    onFinish = { finish() },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_SHOW_DIALPAD, false)) {
+            showDialpadState.value = true
         }
     }
 }
@@ -129,13 +151,16 @@ internal fun DialerTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun InCallScreen(onFinish: () -> Unit) {
+private fun InCallScreen(
+    showDtmf: Boolean,
+    onShowDtmfChange: (Boolean) -> Unit,
+    onFinish: () -> Unit,
+) {
     val context = LocalContext.current
     val state by CallController.uiState.collectAsState()
     val primary = state.primaryCall
     val secondary = state.secondaryCall
 
-    var showDtmf by remember { mutableStateOf(false) }
     var dtmfInput by remember { mutableStateOf("") }
     var showAudioPicker by remember { mutableStateOf(false) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -450,7 +475,7 @@ private fun InCallScreen(onFinish: () -> Unit) {
                                 icon = Icons.Rounded.Dialpad,
                                 label = stringResource(R.string.action_keypad),
                                 active = showDtmf,
-                                onClick = { showDtmf = true },
+                                onClick = { onShowDtmfChange(true) },
                             )
                             InCallActionButton(
                                 icon = Icons.Rounded.VolumeUp,
@@ -504,7 +529,7 @@ private fun InCallScreen(onFinish: () -> Unit) {
                     ) {
                         if (showDtmf) {
                             FilledTonalIconButton(
-                                onClick = { showDtmf = false },
+                                onClick = { onShowDtmfChange(false) },
                                 modifier = Modifier.size(56.dp),
                             ) {
                                 Icon(Icons.Rounded.Dialpad, null)

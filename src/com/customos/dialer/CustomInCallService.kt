@@ -5,6 +5,7 @@
 
 package com.customos.dialer
 
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,6 +21,7 @@ import android.telecom.CallAudioState
 import android.telecom.CallEndpoint
 import android.telecom.InCallService
 import android.telecom.VideoProfile
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -246,6 +248,7 @@ object CallController {
 class CustomInCallService : InCallService() {
 
     companion object {
+        private const val TAG = "CustomInCallService"
         private const val CH_INCOMING = "custom_dialer_incoming"
         private const val CH_ONGOING = "custom_dialer_ongoing"
         private const val NOTIF_ID = 5201
@@ -280,16 +283,37 @@ class CustomInCallService : InCallService() {
         super.onDestroy()
     }
 
+    private fun launchInCallUi(showDialpad: Boolean = false) {
+        val intent = Intent(this, InCallActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(InCallActivity.EXTRA_SHOW_DIALPAD, showDialpad)
+        }
+        try {
+            val opts = ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                )
+            startActivity(intent, opts.toBundle())
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to launch InCallActivity with ActivityOptions, retrying fallback", t)
+            try {
+                startActivity(intent)
+            } catch (fallbackErr: Throwable) {
+                Log.e(TAG, "Failed to launch InCallActivity", fallbackErr)
+            }
+        }
+    }
+
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
         call.registerCallback(callCallback)
         CallController.addCall(call)
+        launchInCallUi()
+    }
 
-        // Launch full-screen InCall UI
-        val intent = Intent(this, InCallActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
-        runCatching { startActivity(intent) }
+    override fun onBringToForeground(showDialpad: Boolean) {
+        super.onBringToForeground(showDialpad)
+        launchInCallUi(showDialpad)
     }
 
     override fun onCallRemoved(call: Call) {
@@ -392,7 +416,7 @@ class CustomInCallService : InCallService() {
                 },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            Notification.Builder(this, CH_ONGOING)
+            val builder = Notification.Builder(this, CH_ONGOING)
                 .setSmallIcon(android.R.drawable.stat_sys_phone_call)
                 .setCategory(Notification.CATEGORY_CALL)
                 .setOngoing(true)
@@ -400,7 +424,10 @@ class CustomInCallService : InCallService() {
                 .setUsesChronometer(primary.state == Call.STATE_ACTIVE && primary.connectTimeMillis > 0L)
                 .setWhen(if (primary.connectTimeMillis > 0L) primary.connectTimeMillis else System.currentTimeMillis())
                 .setStyle(Notification.CallStyle.forOngoingCall(person, hangupPi))
-                .build()
+            if (primary.state == Call.STATE_DIALING || primary.state == Call.STATE_CONNECTING) {
+                builder.setFullScreenIntent(fullScreenPi, true)
+            }
+            builder.build()
         }
 
         runCatching {
