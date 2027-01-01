@@ -6,6 +6,7 @@
 package com.customos.dialer
 
 import android.app.ActivityOptions
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -167,6 +168,10 @@ object CallController {
         findCall(callId)?.answer(VideoProfile.STATE_AUDIO_ONLY)
     }
 
+    internal fun openInCallUi(showDialpad: Boolean = false) {
+        serviceRef?.launchInCallUi(showDialpad)
+    }
+
     fun reject(callId: String? = null, smsMessage: String? = null) {
         val c = findCall(callId) ?: return
         serviceRef?.markCallRejected(c)
@@ -276,12 +281,21 @@ class CustomInCallService : InCallService() {
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             val key = System.identityHashCode(call)
+            var launchOnAnswer = false
             when (state) {
                 Call.STATE_RINGING -> ringingCalls.add(key)
-                Call.STATE_ACTIVE -> answeredCalls.add(key)
+                Call.STATE_ACTIVE -> {
+                    val firstActive = answeredCalls.add(key)
+                    if (firstActive && ringingCalls.contains(key)) {
+                        launchOnAnswer = true
+                    }
+                }
                 Call.STATE_DISCONNECTED -> maybePostMissedCallNotification(call)
             }
             CallController.onCallStateChanged()
+            if (launchOnAnswer) {
+                launchInCallUi()
+            }
         }
 
         override fun onDetailsChanged(call: Call, details: Call.Details) {
@@ -305,7 +319,13 @@ class CustomInCallService : InCallService() {
         super.onDestroy()
     }
 
-    private fun launchInCallUi(showDialpad: Boolean = false) {
+    private fun isScreenUnlockedAndInteractive(): Boolean {
+        val pm = getSystemService(PowerManager::class.java)
+        val km = getSystemService(KeyguardManager::class.java)
+        return pm?.isInteractive == true && km?.isKeyguardLocked == false
+    }
+
+    internal fun launchInCallUi(showDialpad: Boolean = false) {
         val intent = Intent(this, InCallActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(InCallActivity.EXTRA_SHOW_DIALPAD, showDialpad)
@@ -329,13 +349,17 @@ class CustomInCallService : InCallService() {
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
         val key = System.identityHashCode(call)
-        when (call.details?.state) {
+        val state = call.details?.state
+        when (state) {
             Call.STATE_RINGING -> ringingCalls.add(key)
             Call.STATE_ACTIVE -> answeredCalls.add(key)
         }
         call.registerCallback(callCallback)
         CallController.addCall(call)
-        launchInCallUi()
+        val showHeadsUpOnly = state == Call.STATE_RINGING && isScreenUnlockedAndInteractive()
+        if (!showHeadsUpOnly) {
+            launchInCallUi()
+        }
     }
 
     override fun onBringToForeground(showDialpad: Boolean) {
@@ -633,7 +657,12 @@ class CallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val callId = intent.getStringExtra(EXTRA_CALL_ID)
         when (intent.action) {
-            ACTION_ANSWER -> CallController.answer(callId)
+            ACTION_ANSWER -> {
+                CallController.answer(callId)
+                if (CallController.uiState.value.calls.isNotEmpty()) {
+                    CallController.openInCallUi()
+                }
+            }
             ACTION_DECLINE -> CallController.reject(callId)
             ACTION_HANGUP -> CallController.disconnect(callId)
             ACTION_CALLBACK -> {
